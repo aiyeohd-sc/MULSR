@@ -19,23 +19,12 @@ const musicDir = "/sdcard/Music/downloaded_music"
 
 // const  musicDir = "/home/aiyeohd/music/downloaded_music"
 
-// var mutex sync.Mutex
 var itsOk atomic.Bool
 
 func normalizeArtist(name string) string {
-	/*
-		words := strings.Fields(strings.ToLower(name))
-
-		for i, word := range words {
-			runes := []rune(word)
-			if len(runes) > 0 {
-				runes[0] = unicode.ToUpper(runes[0])
-			}
-			words[i] = string(runes)
-		}
-
-		return strings.Join(words, " ")
-	*/
+	if name == "SDI" || name == "OZ" {
+		return name
+	}
 
 	var builder strings.Builder
 
@@ -117,9 +106,6 @@ func readSongNamesFromDirectory(dirName string, waitG *sync.WaitGroup) {
 	if buf.Len() == 0 {
 		return
 	}
-
-	// mutex.Lock()
-	// defer mutex.Unlock()
 
 	file, err := os.OpenFile(filepath.Join(musicDir, "song_names.txt"), os.O_WRONLY|os.O_APPEND, 0644)
 	if err != nil {
