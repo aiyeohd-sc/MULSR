@@ -28,6 +28,17 @@ var modeFlag = flag.Int("mode", 0, "режимы работы программы
 
 var creatingFileName string
 
+func sanitizeFileName(name string) string {
+	replacer := strings.NewReplacer(
+		"/", "-",
+		"\x00", "",
+		"\n", " ",
+		"\r", " ",
+	)
+
+	return replacer.Replace(name)
+}
+
 func changeMusicDir() error {
 	fmt.Printf("введите путь до папки, в которой хранится музыка или файлы с музыкой\nпуть по дефолту %s.: ", musicDir)
 	scanner := bufio.NewScanner(os.Stdin)
@@ -180,6 +191,7 @@ func writeMetadataSongName(dirName, fileName string) (string, error) {
 	songTitle := metaData.Title()
 
 	fileName = fmt.Sprintf("%02d - %s - %s", songNumber, songAuthor, songTitle)
+	fileName = sanitizeFileName(fileName)
 	return fileName, nil
 }
 
@@ -277,11 +289,6 @@ func workWithDirectory(dirName string, waitG *sync.WaitGroup) {
 }
 
 func main() {
-	timeStart := time.Now()
-	defer func() {
-		log.Printf("время работы: %v", time.Since(timeStart))
-	}()
-
 	flag.Parse()
 	if *modeFlag < 0 || *modeFlag > 3 {
 		log.Printf("все говно, переделывай!\nневерный аргумент для флага mode: %d (допустимо 0..3)\n", *modeFlag)
@@ -347,6 +354,11 @@ func main() {
 			return
 		}
 	}
+
+	timeStart := time.Now()
+	defer func() {
+		log.Printf("время работы: %v", time.Since(timeStart))
+	}()
 
 	for _, dir := range dirs {
 		if dir.IsDir() && strings.HasPrefix(dir.Name(), dirsPrefix) {
