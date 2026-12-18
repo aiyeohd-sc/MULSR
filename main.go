@@ -34,6 +34,14 @@ func sanitizeFileName(name string) string {
 		"\x00", "",
 		"\n", " ",
 		"\r", " ",
+		"\"", "-",
+		"*", "-",
+		":", "-",
+		"<", "-",
+		">", "-",
+		"?", "-",
+		"\\", "-",
+		"|", "-",
 	)
 
 	return replacer.Replace(name)
