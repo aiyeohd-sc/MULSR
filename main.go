@@ -127,7 +127,7 @@ func checkDuplicates() error {
 }
 
 func normalizeArtist(name string) string {
-	if name == "SDI" || name == "OZ" {
+	if name == "SDI" || name == "OZ" || name == "Tony MacAlpine" {
 		return name
 	}
 
@@ -154,10 +154,24 @@ func normalizeArtist(name string) string {
 	return builder.String()
 }
 
-func replaceOriginalNameWithMetadata(dirName, fileName, newFileName string) {
-	if newFileName != fileName {
+func replaceOriginalNameWithMetadata(dirName, fileName, newFileName, ext string) {
+	if newFileName != fileName && !strings.EqualFold(newFileName, fileName) {
 		if err := os.Rename(
 			filepath.Join(musicDir, dirName, fileName),
+			filepath.Join(musicDir, dirName, newFileName),
+		); err != nil {
+			log.Printf("случилось говно!\nне удалось переименовать файл %s\n%s", fileName, err)
+		}
+	} else if newFileName != fileName && strings.EqualFold(newFileName, fileName) {
+		if err := os.Rename(
+			filepath.Join(musicDir, dirName, fileName),
+			filepath.Join(musicDir, dirName, "temp"),
+		); err != nil {
+			log.Printf("случилось говно!\nне удалось переименовать файл %s\n%s", fileName, err)
+			return
+		}
+		if err := os.Rename(
+			filepath.Join(musicDir, dirName, "temp"),
 			filepath.Join(musicDir, dirName, newFileName),
 		); err != nil {
 			log.Printf("случилось говно!\nне удалось переименовать файл %s\n%s", fileName, err)
@@ -166,7 +180,7 @@ func replaceOriginalNameWithMetadata(dirName, fileName, newFileName string) {
 }
 
 func checkFileForRename(dirName, fileName, newFileName string) bool {
-	if newFileName == fileName {
+	if strings.EqualFold(newFileName, fileName) {
 		return true
 	}
 
@@ -259,7 +273,7 @@ func workWithDirectory(dirName string, waitG *sync.WaitGroup) {
 					continue
 				}
 				newFileName += ext
-				replaceOriginalNameWithMetadata(dirName, file.Name(), newFileName)
+				replaceOriginalNameWithMetadata(dirName, file.Name(), newFileName, ext)
 				newFileName = filepath.Join(dirName, newFileName)
 			}
 			if *modeFlag != 3 {
