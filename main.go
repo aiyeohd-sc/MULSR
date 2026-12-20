@@ -25,6 +25,12 @@ const helpText = `режимы работы программы:
 2 - создаст 2 файла: с оригинальными названиями файлов и названиями из метаданных (в отличие от --mode 1 путь к файлу из общей музыкальной директории будет записан)
 3 - переименует песни именами, полученными из метаданных. перед запуском --mode 3 требуется запустить --mode 2`
 
+const (
+	creatingOrigFileName = "orig_song_names.txt"
+	creatingMetaFileName = "meta_song_names.txt"
+	justSongNamesFile    = "song_names.txt"
+)
+
 var musicDir = "/sdcard/Music/downloaded_music"
 var dirsPrefix = "downloaded_music_"
 
@@ -32,9 +38,7 @@ var isCheckFailed atomic.Bool
 
 var modeFlag = flag.Int("mode", 0, helpText)
 
-var creatingOrigFileName string
-var creatingMetaFileName string
-var justSongNamesFile string
+var wg sync.WaitGroup
 
 func sanitizeFileName(name string) string {
 	replacer := strings.NewReplacer(
@@ -42,12 +46,12 @@ func sanitizeFileName(name string) string {
 		"\x00", "",
 		"\n", " ",
 		"\r", " ",
-		"\"", "-",
-		"*", "-",
-		":", "-",
-		"<", "-",
-		">", "-",
-		"?", "-",
+		"\"", "",
+		"*", " ",
+		":", "",
+		"<", " ",
+		">", " ",
+		"?", "",
 		"\\", "-",
 		"|", "-",
 	)
@@ -305,7 +309,13 @@ func workWithDirectory(dirName string, waitG *sync.WaitGroup) {
 	for _, file := range files {
 		ext := strings.ToLower(filepath.Ext(file.Name()))
 		if !file.IsDir() && (ext == ".mp3" || ext == ".m4a" || ext == ".flac") {
-			if *modeFlag == 2 {
+			switch *modeFlag {
+			case 1:
+				fileName := file.Name()
+
+				buf.WriteString(fileName)
+				buf.WriteByte('\n')
+			case 2:
 				origFileName := ""
 				metaFileName := ""
 
@@ -323,7 +333,7 @@ func workWithDirectory(dirName string, waitG *sync.WaitGroup) {
 
 				metaBuf.WriteString(metaFileName)
 				metaBuf.WriteByte('\n')
-			} else if *modeFlag == 3 {
+			case 3:
 				newFileName, err := writeMetadataSongName(dirName, file.Name())
 				if err != nil {
 					log.Printf("случилось говно!\n%s", err)
@@ -333,11 +343,6 @@ func workWithDirectory(dirName string, waitG *sync.WaitGroup) {
 				newFileName += ext
 
 				replaceOriginalNameWithMetadata(dirName, file.Name(), newFileName, ext)
-			} else if *modeFlag == 1 {
-				fileName := file.Name()
-
-				buf.WriteString(fileName)
-				buf.WriteByte('\n')
 			}
 		}
 	}
@@ -380,16 +385,65 @@ func writeToFile(fileName string, buf bytes.Buffer) error {
 	return nil
 }
 
-func main() {
-	flag.Parse()
-	if *modeFlag < 0 || *modeFlag > 3 {
-		log.Printf("все говно, переделывай!\nневерный аргумент для флага mode: %d (допустимо 0..3)\n", *modeFlag)
-		os.Exit(1)
+func zaglushka() error {
+	if err := changeMusicDir(); err != nil {
+		return err
+	}
+	if err := changeDirsPrefix(); err != nil {
+		return err
 	}
 
-	isCheckFailed.Store(false)
+	return nil
+}
 
-	if *modeFlag == 0 {
+func runChecks(wg *sync.WaitGroup) error {
+	ok, err := checkDuplicates(false, filepath.Join(musicDir, creatingOrigFileName))
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("есть дубликаты в %s", filepath.Join(musicDir, creatingOrigFileName))
+	}
+
+	ok, err = checkDuplicates(false, filepath.Join(musicDir, creatingMetaFileName))
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("случилось говно!\nесть дубликаты в %s", filepath.Join(musicDir, creatingOrigFileName))
+	}
+
+	dirs, err := os.ReadDir(musicDir)
+	if err != nil {
+		return err
+	}
+
+	for _, dir := range dirs {
+		if dir.IsDir() && strings.HasPrefix(dir.Name(), dirsPrefix) {
+			wg.Add(1)
+			go checkBeforeRename(dir.Name(), wg)
+		}
+	}
+	wg.Wait()
+
+	if isCheckFailed.Load() {
+		return fmt.Errorf("нет возможности безопасно переименовать все файлы. разрешите конфликты вручную")
+	}
+
+	fmt.Print("вы точно хотите переименовать названия файлов? [y/N]: ")
+
+	scanner := bufio.NewScanner(os.Stdin)
+	if !scanner.Scan() || strings.TrimSpace(scanner.Text()) != "y" {
+		return fmt.Errorf("переименование отменено")
+	}
+
+	return nil
+}
+
+func main() {
+	flag.Parse()
+	switch *modeFlag {
+	case 0:
 		ok, err := checkDuplicates(true, "")
 		if err != nil {
 			log.Printf("все говно, переделывай\n%s", err)
@@ -400,31 +454,25 @@ func main() {
 		} else {
 			log.Print("есть дубликаты!")
 		}
-		return
-	}
 
-	if err := changeMusicDir(); err != nil {
-		log.Printf("не получилось поменять директорию!\n%s", err)
-		os.Exit(1)
-	}
-	if err := changeDirsPrefix(); err != nil {
-		log.Printf("не получилось поменять префикс!\n%s", err)
-		os.Exit(1)
-	}
-
-	if *modeFlag == 1 {
-		justSongNamesFile = "song_names.txt"
+		os.Exit(0)
+	case 1:
+		if err := zaglushka(); err != nil {
+			log.Printf("все говно, переделывай!\n%s", err)
+			os.Exit(1)
+		}
 
 		if err := os.WriteFile(filepath.Join(musicDir, justSongNamesFile), nil, 0644); err != nil {
 			log.Printf("все говно, переделывай!\n%s", err)
 			os.Exit(1)
 		}
-	} else if *modeFlag == 2 || *modeFlag == 3 {
-		creatingMetaFileName = "meta_song_names.txt"
-		creatingOrigFileName = "orig_song_names.txt"
-	}
 
-	if *modeFlag == 2 {
+	case 2:
+		if err := zaglushka(); err != nil {
+			log.Printf("все говно, переделывай!\n%s", err)
+			os.Exit(1)
+		}
+
 		if err := os.WriteFile(filepath.Join(musicDir, creatingOrigFileName), nil, 0644); err != nil {
 			log.Printf("все говно, переделывай!\n%s", err)
 			os.Exit(1)
@@ -433,57 +481,29 @@ func main() {
 			log.Printf("все говно, переделывай!\n%s", err)
 			os.Exit(1)
 		}
-	}
 
-	wg := &sync.WaitGroup{}
+	case 3:
+		if err := zaglushka(); err != nil {
+			log.Printf("все говно, переделывай!\n%s", err)
+			os.Exit(1)
+		}
+
+		isCheckFailed.Store(false)
+
+		if err := runChecks(&wg); err != nil {
+			log.Printf("все говно, переделывай!\n%s", err)
+			os.Exit(1)
+		}
+
+	default:
+		log.Printf("все говно, переделывай!\nневерный аргумент для флага mode: %d (допустимо 0..3)\n", *modeFlag)
+		os.Exit(1)
+	}
 
 	dirs, err := os.ReadDir(musicDir)
 	if err != nil {
 		log.Printf("все говно, переделывай!\n%s", err)
 		os.Exit(1)
-	}
-
-	if *modeFlag == 3 {
-		ok, err := checkDuplicates(false, filepath.Join(musicDir, creatingOrigFileName))
-		if err != nil {
-			log.Printf("случилось говно\n%s", err)
-			os.Exit(1)
-		}
-		if !ok {
-			log.Printf("случилось говно!\nесть дубликаты в %s", filepath.Join(musicDir, creatingOrigFileName))
-			return
-		}
-		
-		ok, err = checkDuplicates(false, filepath.Join(musicDir, creatingMetaFileName))
-		if err != nil {
-			log.Printf("случилось говно\n%s", err)
-			os.Exit(1)
-		}
-		if !ok {
-			log.Printf("случилось говно!\nесть дубликаты в %s", filepath.Join(musicDir, creatingOrigFileName))
-			return
-		}
-
-		for _, dir := range dirs {
-			if dir.IsDir() && strings.HasPrefix(dir.Name(), dirsPrefix) {
-				wg.Add(1)
-				go checkBeforeRename(dir.Name(), wg)
-			}
-		}
-		wg.Wait()
-
-		if isCheckFailed.Load() {
-			log.Print("нет возможности безопасно переименовать все файлы. разрnешите конфликты вручную")
-			os.Exit(1)
-		}
-
-		fmt.Print("вы точно хотите переименовать названия файлов? [y/N]: ")
-
-		scanner := bufio.NewScanner(os.Stdin)
-		if !scanner.Scan() || strings.TrimSpace(scanner.Text()) != "y" {
-			log.Print("переименование отменено")
-			return
-		}
 	}
 
 	timeStart := time.Now()
@@ -494,7 +514,7 @@ func main() {
 	for _, dir := range dirs {
 		if dir.IsDir() && strings.HasPrefix(dir.Name(), dirsPrefix) {
 			wg.Add(1)
-			go workWithDirectory(dir.Name(), wg)
+			go workWithDirectory(dir.Name(), &wg)
 		}
 	}
 
