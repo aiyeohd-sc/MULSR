@@ -2,4 +2,6 @@ module music_util
 
 go 1.27.5
 
-require github.com/dhowden/tag v0.0.0-20240417053706-3d75831295e8
+require github.com/simonhull/audiometa v0.16.1
+
+require golang.org/x/sync v0.25.0 // indirect

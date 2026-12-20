@@ -16,14 +16,15 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/dhowden/tag"
+	"github.com/simonhull/audiometa"
 )
 
 const helpText = `режимы работы программы:
 0 - режим проверки на дублирующиеся строки в файле
 1 - создаст 1 файл с оригинальными названиями файлов (без путей)
 2 - создаст 2 файла: с оригинальными названиями файлов и названиями из метаданных (в отличие от --mode 1 путь к файлу из общей музыкальной директории будет записан)
-3 - переименует песни именами, полученными из метаданных. перед запуском --mode 3 требуется запустить --mode 2`
+3 - переименует песни именами, полученными из метаданных. перед запуском --mode 3 требуется запустить --mode 2
+4 - нормализует имена исполнителей в метаданных`
 
 const (
 	creatingOrigFileName = "orig_song_names.txt"
@@ -59,9 +60,9 @@ func sanitizeFileName(name string) string {
 	return replacer.Replace(name)
 }
 
-func changeDirsPrefix() error {
+func changeDirsPrefix(scanner *bufio.Scanner) error {
 	fmt.Printf("введите префикс. папки, в названии которых будет этот префикс, будут проверены\nВНИМАНИЕ! ВЫ ВВОДИТЕ КАСТОМНЫЙ ПРЕФИКС, ЕСЛИ ЕГО НЕТ, ПРОГРАММА ПРОСТО ОТРАБОТАЕТ ВПУСТУЮ, ПРОВЕРИТЬ НА ЭТАПЕ ВВОДА НИКАК НЕЛЬЗЯ\nпо дефолту [%s]: ", dirsPrefix)
-	scanner := bufio.NewScanner(os.Stdin)
+
 	if ok := scanner.Scan(); !ok {
 		return errors.New("ошибка ввода")
 	}
@@ -78,9 +79,9 @@ func changeDirsPrefix() error {
 	return nil
 }
 
-func changeMusicDir() error {
+func changeMusicDir(scanner *bufio.Scanner) error {
 	fmt.Printf("введите путь до папки, в которой хранится музыка или файлы с музыкой\nпуть по дефолту [%s]: ", musicDir)
-	scanner := bufio.NewScanner(os.Stdin)
+
 	if ok := scanner.Scan(); !ok {
 		return errors.New("ошибка ввода")
 	}
@@ -196,6 +197,10 @@ func normalizeArtist(name string) string {
 			builder.WriteRune(r)
 			capitalizeNext = true
 			continue
+		} else if r == '.' {
+			builder.WriteRune(r)
+			capitalizeNext = true
+			continue
 		}
 		if capitalizeNext {
 			builder.WriteRune(unicode.ToUpper(r))
@@ -208,7 +213,7 @@ func normalizeArtist(name string) string {
 	return builder.String()
 }
 
-func replaceOriginalNameWithMetadata(dirName, fileName, newFileName, ext string) {
+func replaceOriginalName(dirName, fileName, newFileName, ext string) {
 	if newFileName != fileName && !strings.EqualFold(newFileName, fileName) {
 		if err := os.Rename(
 			filepath.Join(musicDir, dirName, fileName),
@@ -242,23 +247,34 @@ func checkFileForRename(dirName, fileName, newFileName string) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
+func changeMetadata(dirName, fileName string) error {
+	path := filepath.Join(musicDir, dirName, fileName)
+
+	return audiometa.Write(path, func(f *audiometa.File) error {
+		normalizedArtist := normalizeArtist(f.Tags.Artist)
+		normalizedAlbumArtist := normalizeArtist(f.Tags.AlbumArtist)
+		if normalizedArtist != f.Tags.Artist {
+			f.Tags.Artist = normalizedArtist
+		}
+		if normalizedAlbumArtist != f.Tags.AlbumArtist {
+			f.Tags.AlbumArtist = normalizedAlbumArtist
+		}
+		return nil
+	})
+}
+
 func writeMetadataSongName(dirName, fileName string) (string, error) {
-	filePtr, err := os.Open(filepath.Join(musicDir, dirName, fileName))
+	file, err := audiometa.Open(filepath.Join(musicDir, dirName, fileName))
 	if err != nil {
 		return "", err
 	}
+	defer file.Close()
 
-	metaData, err := tag.ReadFrom(filePtr)
-	filePtr.Close()
-	if err != nil {
-		return "", err
-	}
+	songNumber := file.Tags.TrackNumber
+	songAuthor := normalizeArtist(file.Tags.Artist)
+	songTitle := file.Tags.Title
 
-	songNumber, _ := metaData.Track()
-	songAuthor := normalizeArtist(metaData.Artist())
-	songTitle := metaData.Title()
-
-	fileName = fmt.Sprintf("%02d - %s - %s", songNumber, songAuthor, songTitle)
+	fileName = fmt.Sprintf("%02d. %s - %s", songNumber, songAuthor, songTitle)
 	fileName = sanitizeFileName(fileName)
 	return fileName, nil
 }
@@ -342,7 +358,12 @@ func workWithDirectory(dirName string, waitG *sync.WaitGroup) {
 
 				newFileName += ext
 
-				replaceOriginalNameWithMetadata(dirName, file.Name(), newFileName, ext)
+				replaceOriginalName(dirName, file.Name(), newFileName, ext)
+			case 4:
+				if err := changeMetadata(dirName, file.Name()); err != nil {
+					log.Printf("случилось говно!\n%s", err)
+					continue
+				}
 			}
 		}
 	}
@@ -385,11 +406,13 @@ func writeToFile(fileName string, buf bytes.Buffer) error {
 	return nil
 }
 
-func zaglushka() error {
-	if err := changeMusicDir(); err != nil {
+func changeDefaults() error {
+	scanner := bufio.NewScanner(os.Stdin)
+
+	if err := changeMusicDir(scanner); err != nil {
 		return err
 	}
-	if err := changeDirsPrefix(); err != nil {
+	if err := changeDirsPrefix(scanner); err != nil {
 		return err
 	}
 
@@ -457,7 +480,7 @@ func main() {
 
 		os.Exit(0)
 	case 1:
-		if err := zaglushka(); err != nil {
+		if err := changeDefaults(); err != nil {
 			log.Printf("все говно, переделывай!\n%s", err)
 			os.Exit(1)
 		}
@@ -468,7 +491,7 @@ func main() {
 		}
 
 	case 2:
-		if err := zaglushka(); err != nil {
+		if err := changeDefaults(); err != nil {
 			log.Printf("все говно, переделывай!\n%s", err)
 			os.Exit(1)
 		}
@@ -483,7 +506,7 @@ func main() {
 		}
 
 	case 3:
-		if err := zaglushka(); err != nil {
+		if err := changeDefaults(); err != nil {
 			log.Printf("все говно, переделывай!\n%s", err)
 			os.Exit(1)
 		}
@@ -495,8 +518,14 @@ func main() {
 			os.Exit(1)
 		}
 
+	case 4:
+		if err := changeDefaults(); err != nil {
+			log.Printf("все говно, переделывай!\n%s", err)
+			os.Exit(1)
+		}
+
 	default:
-		log.Printf("все говно, переделывай!\nневерный аргумент для флага mode: %d (допустимо 0..3)\n", *modeFlag)
+		log.Printf("все говно, переделывай!\nневерный аргумент для флага mode: %d (допустимо 0..4)\n", *modeFlag)
 		os.Exit(1)
 	}
 
