@@ -112,15 +112,7 @@ func changeMetadata(musicDir, dirName, fileName string, mSearch, mChange *Metada
 		}
 
 		if flag {
-			fmt.Printf("-----------------------------------\n")
-			fmt.Printf("AlbumArtist: %s\n", f.Tags.AlbumArtist)
-			fmt.Printf("Artist: %s\n", f.Tags.Artist)
-			fmt.Printf("Title: %s\n", f.Tags.Title)
-			fmt.Printf("Album: %s\n", f.Tags.Album)
-			fmt.Printf("TrackTotal: %d\n", f.Tags.TrackTotal)
-			fmt.Printf("TrackNumber: %d\n", f.Tags.TrackNumber)
-			fmt.Printf("Year: %d\n", f.Tags.Year)
-			fmt.Printf("-----------------------------------\n")
+			fmt.Printf("-----------------------------------\nAlbumArtist: %s\nArtist: %s\nTitle: %s\nAlbum: %s\nTrackTotal: %d\nTrackNumber: %d\nYear: %d\n", f.Tags.AlbumArtist, f.Tags.Artist, f.Tags.Title, f.Tags.Album, f.Tags.TrackTotal, f.Tags.TrackNumber, f.Tags.Year)
 			return nil
 		}
 
@@ -145,6 +137,12 @@ func changeMetadata(musicDir, dirName, fileName string, mSearch, mChange *Metada
 		}
 		if mChange.Year != nil && *mChange.Year != f.Tags.Year {
 			f.Tags.Year = *mChange.Year
+		}
+		if mChange.Artwork != nil {
+			return f.ReplaceArtwork(audiometa.Artwork{
+				Data: *mChange.Artwork,
+				Type: audiometa.ArtworkFrontCover,
+			})
 		}
 
 		return nil

@@ -10,18 +10,18 @@ import (
 )
 
 type MetadataTags struct {
+	Artwork     *[]byte
 	AlbumArtist *string
 	Artist      *string
 	Title       *string
 	Album       *string
-	CoverArt    *string
 	TrackTotal  *int
 	TrackNumber *int
 	Year        *int
 }
 
 func printMenu() string {
-	return fmt.Sprintln("[0] - AlbumArtist\n[1] - Artist\n[2] - Title\n[3] - Album\n[4] - TrackTotal\n[5] - TrackNumber\n[6] - Year\n[?] - list\n[n, next] - закончить выбор")
+	return fmt.Sprintln("[0] - AlbumArtist\n[1] - Artist\n[2] - Title\n[3] - Album\n[4] - TrackTotal\n[5] - TrackNumber\n[6] - Year\n[7] - Artwork\n[?] - list\n[n, next] - закончить выбор")
 }
 
 func changeDirsPrefix(scanner *bufio.Scanner, dirsPrefix string) (string, error) {
@@ -88,7 +88,7 @@ func (m *MetadataTags) fillMetadataTags(scanner *bufio.Scanner) error {
 
 		switch scanner.Text() {
 		case "0":
-			fmt.Printf("введите AlbumArtist: ")
+			fmt.Print("введите AlbumArtist: ")
 			if ok := scanner.Scan(); !ok {
 				return inpErr
 			}
@@ -97,7 +97,7 @@ func (m *MetadataTags) fillMetadataTags(scanner *bufio.Scanner) error {
 
 			m.AlbumArtist = &newAlbumArtist
 		case "1":
-			fmt.Printf("введите Artist: ")
+			fmt.Print("введите Artist: ")
 			if ok := scanner.Scan(); !ok {
 				return inpErr
 			}
@@ -106,7 +106,7 @@ func (m *MetadataTags) fillMetadataTags(scanner *bufio.Scanner) error {
 
 			m.Artist = &newArtist
 		case "2":
-			fmt.Printf("введите Title: ")
+			fmt.Print("введите Title: ")
 			if ok := scanner.Scan(); !ok {
 				return inpErr
 			}
@@ -115,7 +115,7 @@ func (m *MetadataTags) fillMetadataTags(scanner *bufio.Scanner) error {
 
 			m.Title = &newTitle
 		case "3":
-			fmt.Printf("введите Album: ")
+			fmt.Print("введите Album: ")
 			if ok := scanner.Scan(); !ok {
 				return inpErr
 			}
@@ -124,7 +124,7 @@ func (m *MetadataTags) fillMetadataTags(scanner *bufio.Scanner) error {
 
 			m.Album = &newAlbum
 		case "4":
-			fmt.Printf("введите TrackTotal: ")
+			fmt.Print("введите TrackTotal: ")
 			if ok := scanner.Scan(); !ok {
 				return inpErr
 			}
@@ -136,7 +136,7 @@ func (m *MetadataTags) fillMetadataTags(scanner *bufio.Scanner) error {
 
 			m.TrackTotal = &newTrackTotal
 		case "5":
-			fmt.Printf("введите TrackNumber: ")
+			fmt.Print("введите TrackNumber: ")
 			if ok := scanner.Scan(); !ok {
 				return inpErr
 			}
@@ -148,7 +148,7 @@ func (m *MetadataTags) fillMetadataTags(scanner *bufio.Scanner) error {
 
 			m.TrackNumber = &newTrackNumber
 		case "6":
-			fmt.Printf("введите Year: ")
+			fmt.Print("введите Year: ")
 			if ok := scanner.Scan(); !ok {
 				return inpErr
 			}
@@ -159,6 +159,20 @@ func (m *MetadataTags) fillMetadataTags(scanner *bufio.Scanner) error {
 			}
 
 			m.Year = &newYear
+		case "7":
+			fmt.Print("ввудите путь до нового Artwork: ")
+			if ok := scanner.Scan(); !ok {
+				return inpErr
+			}
+
+			newArtworkPath := scanner.Text()
+
+			artwork, err := os.ReadFile(newArtworkPath)
+			if err != nil {
+				return err
+			}
+
+			m.Artwork = &artwork
 		case "?":
 			printMenu()
 		case "n", "next":
