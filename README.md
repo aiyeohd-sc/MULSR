@@ -1,4 +1,4 @@
-# MULSR - Music Util for List of Songs and Renaming
+# ATMod - Audio Tag Modifier
 Утилита на Go предназначенная для:
 1. создания полного списка песен локальной музыкальной библиотеки ("песней" считаются только файлы .mp3, .m4a, .flac)
 2. переименования файлов песен из метаданных. с нормализацией названия. например: DESTRUCTION -> Destruction. исключения захардкожены в функцию normalizeArtist()
