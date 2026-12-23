@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -91,34 +92,38 @@ func checkFileForRename(musicDir, dirName, fileName, newFileName string) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
-func checkBeforeRename(musicDir, dirName string, waitG *sync.WaitGroup) error {
+func checkBeforeRename(musicDir, dirName string, waitG *sync.WaitGroup, ctx context.Context) {
 	defer waitG.Done()
 
 	files, err := os.ReadDir(filepath.Join(musicDir, dirName))
 	if err != nil {
 		isCheckFailed.Store(true)
-		return err
+		fmt.Printf("ошибка при чтении директории [%s]\n%s\n", filepath.Join(musicDir, dirName), err)
+		return
 	}
 
 	for _, file := range files {
-		ext := strings.ToLower(filepath.Ext(file.Name()))
-		if !file.IsDir() && (ext == ".mp3" || ext == ".m4a" || ext == ".flac") {
-			newFileName := ""
-			newFileName, err = writeMetadataSongName(dirName, file.Name())
-			if err != nil {
-				fmt.Printf("не удалось прочитать метаданные файла %s\n%s\n", filepath.Join(dirName, file.Name()), err)
-				isCheckFailed.Store(true)
-				continue
-			}
+		select {
+		case <-ctx.Done():
+			return
+		default:
+			ext := strings.ToLower(filepath.Ext(file.Name()))
+			if !file.IsDir() && (ext == ".mp3" || ext == ".m4a" || ext == ".flac") {
+				newFileName := ""
+				newFileName, err = writeMetadataSongName(dirName, file.Name())
+				if err != nil {
+					fmt.Printf("не удалось прочитать метаданные файла %s\n%s\n", filepath.Join(dirName, file.Name()), err)
+					isCheckFailed.Store(true)
+					continue
+				}
 
-			newFileName += ext
-			if ok := checkFileForRename(musicDir, dirName, file.Name(), newFileName); !ok {
-				fmt.Printf("файл %s не может быть переименован в %s, в папке %s\n", file.Name(), newFileName, dirName)
-				isCheckFailed.Store(true)
-				continue
+				newFileName += ext
+				if ok := checkFileForRename(musicDir, dirName, file.Name(), newFileName); !ok {
+					fmt.Printf("файл %s не может быть переименован в %s, в папке %s\n", file.Name(), newFileName, dirName)
+					isCheckFailed.Store(true)
+					continue
+				}
 			}
 		}
 	}
-
-	return nil
 }

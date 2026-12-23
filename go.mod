@@ -1,4 +1,4 @@
-module music_util
+module atmod
 
 go 1.27.5
 

@@ -3,18 +3,21 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
 const modeHelpText = `режимы работы программы:
-0 - режим проверки на дублирующиеся строки в файле
 1 - создаст 1 файл с оригинальными названиями файлов (без путей)
 2 - создаст 2 файла: с оригинальными названиями файлов и названиями из метаданных (в отличие от --mode 1 путь к файлу из общей музыкальной директории будет записан)
 3 - переименует песни именами, полученными из метаданных. перед запуском --mode 3 требуется запустить --mode 2
@@ -63,7 +66,7 @@ func sanitizeFileName(name string) string {
 	return replacer.Replace(name)
 }
 
-func workWithDirectory(dirName string, waitG *sync.WaitGroup) {
+func workWithDirectory(dirName string, waitG *sync.WaitGroup, ctx context.Context) {
 	defer waitG.Done()
 	var origBuf bytes.Buffer
 	var metaBuf bytes.Buffer
@@ -76,51 +79,56 @@ func workWithDirectory(dirName string, waitG *sync.WaitGroup) {
 	}
 
 	for _, file := range files {
-		ext := strings.ToLower(filepath.Ext(file.Name()))
-		if !file.IsDir() && (ext == ".mp3" || ext == ".m4a" || ext == ".flac") {
-			switch *modeFlag {
-			case 1:
-				fileName := file.Name()
+		select {
+		case <-ctx.Done():
+			return
+		default:
+			ext := strings.ToLower(filepath.Ext(file.Name()))
+			if !file.IsDir() && (ext == ".mp3" || ext == ".m4a" || ext == ".flac") {
+				switch *modeFlag {
+				case 1:
+					fileName := file.Name()
 
-				buf.WriteString(fileName)
-				buf.WriteByte('\n')
-			case 2:
-				origFileName := ""
-				metaFileName := ""
+					buf.WriteString(fileName)
+					buf.WriteByte('\n')
+				case 2:
+					origFileName := ""
+					metaFileName := ""
 
-				metaFileName, err = writeMetadataSongName(dirName, file.Name())
-				if err != nil {
-					fmt.Printf("не удалось прочитать метаданные файла %s\n%s", filepath.Join(dirName, file.Name()), err)
-					continue
-				}
+					metaFileName, err = writeMetadataSongName(dirName, file.Name())
+					if err != nil {
+						fmt.Printf("не удалось прочитать метаданные файла %s\n%s", filepath.Join(dirName, file.Name()), err)
+						continue
+					}
 
-				metaFileName = filepath.Join(dirName, metaFileName) + ext
-				origFileName = filepath.Join(dirName, file.Name())
+					metaFileName = filepath.Join(dirName, metaFileName) + ext
+					origFileName = filepath.Join(dirName, file.Name())
 
-				origBuf.WriteString(origFileName)
-				origBuf.WriteByte('\n')
+					origBuf.WriteString(origFileName)
+					origBuf.WriteByte('\n')
 
-				metaBuf.WriteString(metaFileName)
-				metaBuf.WriteByte('\n')
-			case 3:
-				newFileName, err := writeMetadataSongName(dirName, file.Name())
-				if err != nil {
-					fmt.Printf("не удалось прочитать метаданные файла %s\n%s", filepath.Join(dirName, file.Name()), err)
-					continue
-				}
+					metaBuf.WriteString(metaFileName)
+					metaBuf.WriteByte('\n')
+				case 3:
+					newFileName, err := writeMetadataSongName(dirName, file.Name())
+					if err != nil {
+						fmt.Printf("не удалось прочитать метаданные файла %s\n%s", filepath.Join(dirName, file.Name()), err)
+						continue
+					}
 
-				newFileName += ext
+					newFileName += ext
 
-				replaceOriginalName(dirName, file.Name(), newFileName, ext)
-			case 4:
-				if err := normalizeMetadata(musicDir, dirName, file.Name()); err != nil {
-					fmt.Printf("ошибка при нормализации метаданных файла %s!\n%s", filepath.Join(dirName, file.Name()), err)
-					continue
-				}
+					replaceOriginalName(dirName, file.Name(), newFileName, ext)
+				case 4:
+					if err := normalizeMetadata(musicDir, dirName, file.Name()); err != nil {
+						fmt.Printf("ошибка при нормализации метаданных файла %s!\n%s", filepath.Join(dirName, file.Name()), err)
+						continue
+					}
 
-				if err := changeMetadata(musicDir, dirName, file.Name(), &searchTags, &changeTags, *printFlag); err != nil {
-					fmt.Printf("ошибка при изменении метаданных файла %s\n%s", filepath.Join(dirName, file.Name()), err)
-					continue
+					if err := changeMetadata(musicDir, dirName, file.Name(), &searchTags, &changeTags, *printFlag); err != nil {
+						fmt.Printf("ошибка при изменении метаданных файла %s\n%s", filepath.Join(dirName, file.Name()), err)
+						continue
+					}
 				}
 			}
 		}
@@ -205,13 +213,24 @@ func runChecks(wg *sync.WaitGroup, scanner *bufio.Scanner) error {
 		return err
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+
+	fmt.Println("запуск проверки на переименование")
+
 	for _, dir := range dirs {
 		if dir.IsDir() && strings.HasPrefix(dir.Name(), dirsPrefix) {
 			wg.Add(1)
-			go checkBeforeRename(musicDir, dir.Name(), wg)
+			go checkBeforeRename(musicDir, dir.Name(), wg, ctx)
 		}
 	}
 	wg.Wait()
+
+	ctxErr := ctx.Err()
+	stop()
+
+	if ctxErr != nil {
+		return ctxErr
+	}
 
 	if isCheckFailed.Load() {
 		return fmt.Errorf("нет возможности безопасно переименовать все файлы. разрешите конфликты вручную")
@@ -227,18 +246,8 @@ func main() {
 	flag.Parse()
 	switch *modeFlag {
 	case 0:
-		ok, err := checkDuplicates(true, "", scanner)
-		if err != nil {
-			fmt.Printf("ошибка при проверке дубликатов\n%s", err)
-			os.Exit(1)
-		}
-		if ok {
-			fmt.Print("проверка прошла успешно")
-		} else {
-			fmt.Print("есть дубликаты!")
-		}
-
-		os.Exit(0)
+		fmt.Println("программа не работает без заданных флагов")
+		return
 	case 1:
 		if !*defaultFlag {
 			if err := changeDefaults(scanner); err != nil {
@@ -280,6 +289,11 @@ func main() {
 		isCheckFailed.Store(false)
 
 		if err := runChecks(&wg, scanner); err != nil {
+			if errors.Is(err, context.Canceled) {
+				fmt.Println("проверка прервана")
+				os.Exit(130)
+			}
+
 			fmt.Printf("проверка перед переименованием завершилась неуспешно\n%s", err)
 			os.Exit(1)
 		}
@@ -313,18 +327,27 @@ func main() {
 		os.Exit(1)
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+
 	fmt.Println("программа начала свое выполнение")
 	timeStart := time.Now()
 	defer func() {
-		fmt.Printf("время работы: %v", time.Since(timeStart))
+		fmt.Printf("время работы: %v\n", time.Since(timeStart))
 	}()
 
 	for _, dir := range dirs {
 		if dir.IsDir() && strings.HasPrefix(dir.Name(), dirsPrefix) {
 			wg.Add(1)
-			go workWithDirectory(dir.Name(), &wg)
+			go workWithDirectory(dir.Name(), &wg, ctx)
 		}
 	}
 
 	wg.Wait()
+
+	ctxErr := ctx.Err()
+	stop()
+
+	if ctxErr != nil {
+		fmt.Println("\nоперация прервана пользователем")
+	}
 }
