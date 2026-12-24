@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -46,30 +45,30 @@ func normalizeArtist(name string) string {
 func replaceOriginalName(dirName, fileName, newFileName, ext string) {
 	if newFileName != fileName && !strings.EqualFold(newFileName, fileName) {
 		if err := os.Rename(
-			filepath.Join(musicDir, dirName, fileName),
-			filepath.Join(musicDir, dirName, newFileName),
+			filepath.Join(dirName, fileName),
+			filepath.Join(dirName, newFileName),
 		); err != nil {
-			fmt.Printf("не удалось переименовать файл %s\n%s", fileName, err)
+			fmt.Printf("не удалось переименовать файл %s\n%s\n", fileName, err)
 		}
 	} else if newFileName != fileName && strings.EqualFold(newFileName, fileName) {
 		if err := os.Rename(
-			filepath.Join(musicDir, dirName, fileName),
-			filepath.Join(musicDir, dirName, "temp"),
+			filepath.Join(dirName, fileName),
+			filepath.Join(dirName, "temp"),
 		); err != nil {
-			fmt.Printf("не удалось переименовать файл %s\n%s", fileName, err)
+			fmt.Printf("не удалось переименовать файл %s\n%s\n", fileName, err)
 			return
 		}
 		if err := os.Rename(
-			filepath.Join(musicDir, dirName, "temp"),
-			filepath.Join(musicDir, dirName, newFileName),
+			filepath.Join(dirName, "temp"),
+			filepath.Join(dirName, newFileName),
 		); err != nil {
-			fmt.Printf("не удалось переименовать файл %s\n%s", fileName, err)
+			fmt.Printf("не удалось переименовать файл %s\n%s\n", fileName, err)
 		}
 	}
 }
 
-func normalizeMetadata(musicDir, dirName, fileName string) error {
-	path := filepath.Join(musicDir, dirName, fileName)
+func normalizeMetadata(dirName, fileName string) error {
+	path := filepath.Join(dirName, fileName)
 
 	return audiometa.Write(path, func(f *audiometa.File) error {
 		normalizedArtist := normalizeArtist(f.Tags.Artist)
@@ -84,8 +83,8 @@ func normalizeMetadata(musicDir, dirName, fileName string) error {
 	})
 }
 
-func changeMetadata(musicDir, dirName, fileName string, mSearch, mChange *MetadataTags, flag bool) error {
-	path := filepath.Join(musicDir, dirName, fileName)
+func changeMetadata(dirName, fileName string, mSearch, mChange *MetadataTags, flag bool) error {
+	path := filepath.Join(dirName, fileName)
 
 	return audiometa.Write(path, func(f *audiometa.File) error {
 		// checks
@@ -150,7 +149,7 @@ func changeMetadata(musicDir, dirName, fileName string, mSearch, mChange *Metada
 }
 
 func writeMetadataSongName(dirName, fileName string) (string, error) {
-	file, err := audiometa.Open(filepath.Join(musicDir, dirName, fileName))
+	file, err := audiometa.Open(filepath.Join(dirName, fileName))
 	if err != nil {
 		return "", err
 	}
@@ -163,23 +162,4 @@ func writeMetadataSongName(dirName, fileName string) (string, error) {
 	fileName = fmt.Sprintf("%02d. %s - %s", songNumber, songAuthor, songTitle)
 	fileName = sanitizeFileName(fileName)
 	return fileName, nil
-}
-
-func writeToFile(fileName string, buf bytes.Buffer) error {
-	if buf.Len() == 0 {
-		return nil
-	}
-
-	file, err := os.OpenFile(filepath.Join(musicDir, fileName), os.O_WRONLY|os.O_APPEND, 0644)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-
-	_, err = file.Write(buf.Bytes())
-	if err != nil {
-		return err
-	}
-
-	return nil
 }

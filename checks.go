@@ -82,33 +82,43 @@ func scanInput(scanner *bufio.Scanner) (string, error) {
 	return text, nil
 }
 
-func checkFileForRename(musicDir, dirName, fileName, newFileName string) bool {
+func checkFileForRename(dirName, fileName, newFileName string) bool {
 	if strings.EqualFold(newFileName, fileName) {
 		return true
 	}
 
-	_, err := os.Lstat(filepath.Join(musicDir, dirName, newFileName))
+	_, err := os.Lstat(filepath.Join(dirName, newFileName))
 
 	return errors.Is(err, fs.ErrNotExist)
 }
 
-func checkBeforeRename(musicDir, dirName string, waitG *sync.WaitGroup, ctx context.Context) {
+func checkBeforeRename(dirName string, waitG *sync.WaitGroup, ctx context.Context, skip, limit int) {
 	defer waitG.Done()
 
-	files, err := os.ReadDir(filepath.Join(musicDir, dirName))
+	files, err := os.ReadDir(dirName)
 	if err != nil {
 		isCheckFailed.Store(true)
-		fmt.Printf("ошибка при чтении директории [%s]\n%s\n", filepath.Join(musicDir, dirName), err)
+		fmt.Printf("ошибка при чтении директории [%s]\n%s\n", dirName, err)
 		return
 	}
 
+	count := 0
 	for _, file := range files {
 		select {
 		case <-ctx.Done():
 			return
 		default:
 			ext := strings.ToLower(filepath.Ext(file.Name()))
-			if !file.IsDir() && (ext == ".mp3" || ext == ".m4a" || ext == ".flac") {
+			if isMusicFile(file, ext) {
+				count++
+				if count <= skip {
+					continue
+				}
+
+				if count-skip == limit {
+					break
+				}
+
 				newFileName := ""
 				newFileName, err = writeMetadataSongName(dirName, file.Name())
 				if err != nil {
@@ -118,7 +128,7 @@ func checkBeforeRename(musicDir, dirName string, waitG *sync.WaitGroup, ctx cont
 				}
 
 				newFileName += ext
-				if ok := checkFileForRename(musicDir, dirName, file.Name(), newFileName); !ok {
+				if ok := checkFileForRename(dirName, file.Name(), newFileName); !ok {
 					fmt.Printf("файл %s не может быть переименован в %s, в папке %s\n", file.Name(), newFileName, dirName)
 					isCheckFailed.Store(true)
 					continue
@@ -126,4 +136,11 @@ func checkBeforeRename(musicDir, dirName string, waitG *sync.WaitGroup, ctx cont
 			}
 		}
 	}
+}
+
+func isMusicFile(file fs.DirEntry, ext string) bool {
+	if !file.IsDir() && (ext == ".mp3" || ext == ".m4a" || ext == ".flac") {
+		return true
+	}
+	return false
 }
